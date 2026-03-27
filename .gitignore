@@ -1,0 +1,22 @@
+# Gradle
+ingestion/.gradle/
+ingestion/build/
+ingestion/out/
+*.class
+
+# Node
+mcp/node_modules/
+mcp/dist/
+
+# KuzuDB data
+*.kuzu/
+data/
+
+# IDE
+.idea/
+*.iml
+.vscode/
+*.swp
+
+# OS
+.DS_Store
