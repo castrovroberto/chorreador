@@ -4,6 +4,7 @@ import com.github.javaparser.ast.CompilationUnit
 import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration
 import com.github.javaparser.ast.body.MethodDeclaration
 import com.github.javaparser.ast.expr.AnnotationExpr
+import com.github.javaparser.ast.expr.MethodCallExpr
 import dev.chorreador.ingestion.graph.GraphClient
 import org.slf4j.LoggerFactory
 
@@ -22,7 +23,7 @@ private val MAPPING_ANNOTATIONS = mapOf(
 
 /**
  * Visits a parsed CompilationUnit and writes Class, Interface, SpringBean,
- * ApiEndpoint nodes plus IMPLEMENTS, INJECTS_INTO, ROUTES_TO edges.
+ * ApiEndpoint, Method nodes plus IMPLEMENTS, INJECTS_INTO, ROUTES_TO, CALLS edges.
  *
  * M1 scope: annotation detection + node/edge upserts.
  * Qualifier/Primary resolution is a stub — full logic in M2.
@@ -46,6 +47,7 @@ class SpringAnnotationResolver(private val graph: GraphClient) {
                 handleImplements(decl, fqn, packageName)
                 handleStereotype(decl, fqn)
                 handleEndpoints(decl, fqn, filePath, packageName)
+                handleMethodCalls(decl, fqn, filePath)
             }
         }
     }
@@ -110,8 +112,15 @@ class SpringAnnotationResolver(private val graph: GraphClient) {
                     .firstOrNull { it.nameAsString == "Qualifier" }
                     ?.let { extractSingleStringValue(it) } ?: ""
 
+                // Try Class table first, then Interface — Spring most commonly injects via interfaces
                 graph.execute("""
-                    MATCH (b:SpringBean {fqn: '$fqn'}), (c:Class {simpleName: '$fieldTypeFqn'})
+                    MATCH (b:SpringBean {fqn: '$fqn'}), (c:Class {simpleName: '${fieldTypeFqn.escape()}'})
+                    MERGE (b)-[r:INJECTS_INTO {fieldName: '$fieldName'}]->(c)
+                    ON CREATE SET r.qualifier='$injQualifier', r.status='RESOLVED'
+                    ON MATCH  SET r.qualifier='$injQualifier', r.status='RESOLVED'
+                """.trimIndent())
+                graph.execute("""
+                    MATCH (b:SpringBean {fqn: '$fqn'}), (c:Interface {simpleName: '${fieldTypeFqn.escape()}'})
                     MERGE (b)-[r:INJECTS_INTO {fieldName: '$fieldName'}]->(c)
                     ON CREATE SET r.qualifier='$injQualifier', r.status='RESOLVED'
                     ON MATCH  SET r.qualifier='$injQualifier', r.status='RESOLVED'
@@ -142,7 +151,8 @@ class SpringAnnotationResolver(private val graph: GraphClient) {
             val methodPath = extractSingleStringValue(mappingAnnotation) ?: ""
             val fullPath = normalisePath(classPath, methodPath)
             val endpointId = "${httpMethod}:${fullPath}"
-            val methodSig = "$classFqn#${method.nameAsString}"
+            val paramTypes = method.parameters.joinToString(",") { it.typeAsString }
+            val methodSig = "$classFqn#${method.nameAsString}($paramTypes)"
             val lineStart = method.begin.map { it.line }.orElse(0).toLong()
 
             upsertMethod(methodSig, method.nameAsString, method.typeAsString, filePath, lineStart)
@@ -171,6 +181,40 @@ class SpringAnnotationResolver(private val graph: GraphClient) {
             ON CREATE SET m.name='$name', m.returnType='$returnType', m.filePath='${filePath.escape()}', m.lineStart=$lineStart
             ON MATCH  SET m.name='$name', m.returnType='$returnType', m.filePath='${filePath.escape()}', m.lineStart=$lineStart
         """.trimIndent())
+    }
+
+    // ── Edge: CALLS ───────────────────────────────────────────────────────────
+
+    private fun handleMethodCalls(decl: ClassOrInterfaceDeclaration, classFqn: String, filePath: String) {
+        decl.methods.forEach { callerMethod ->
+            val paramTypes = callerMethod.parameters.joinToString(",") { it.typeAsString }
+            val callerSig = "$classFqn#${callerMethod.nameAsString}($paramTypes)"
+            val lineStart = callerMethod.begin.map { it.line }.orElse(0).toLong()
+
+            upsertMethod(callerSig, callerMethod.nameAsString, callerMethod.typeAsString, filePath, lineStart)
+
+            callerMethod.findAll(MethodCallExpr::class.java).forEach { call ->
+                val calleeClassFqn: String = try {
+                    call.resolve().declaringType().qualifiedName
+                } catch (_: Exception) {
+                    classFqn
+                }
+                val calleeParamTypes: String = try {
+                    val resolved = call.resolve()
+                    (0 until resolved.numberOfParams).joinToString(",") { resolved.getParam(it).type.describe() }
+                } catch (_: Exception) {
+                    ""
+                }
+                val calleeSig = "$calleeClassFqn#${call.nameAsString}($calleeParamTypes)"
+                val callLine = call.begin.map { it.line }.orElse(0).toLong()
+
+                graph.execute("""
+                    MATCH (caller:Method {signature: '${callerSig.escape()}'}),
+                          (callee:Method {signature: '${calleeSig.escape()}'})
+                    MERGE (caller)-[r:CALLS {callSite: $callLine}]->(callee)
+                """.trimIndent())
+            }
+        }
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────

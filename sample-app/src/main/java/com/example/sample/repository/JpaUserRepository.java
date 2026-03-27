@@ -1,7 +1,7 @@
 package com.example.sample.repository;
 
-import org.springframework.repository.annotation.Repository;
 import org.springframework.stereotype.Repository;
+import org.springframework.context.annotation.Primary;
 
 import java.util.List;
 

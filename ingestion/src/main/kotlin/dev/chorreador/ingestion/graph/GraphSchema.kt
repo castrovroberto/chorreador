@@ -68,7 +68,7 @@ object GraphSchema {
     private val REL_TABLES = listOf(
         "CREATE REL TABLE IF NOT EXISTS IMPLEMENTS (FROM Class TO Interface)",
         "CREATE REL TABLE IF NOT EXISTS EXTENDS    (FROM Class TO Class)",
-        "CREATE REL TABLE IF NOT EXISTS INJECTS_INTO (FROM SpringBean TO Class, fieldName STRING, qualifier STRING, status STRING)",
+        "CREATE REL TABLE IF NOT EXISTS INJECTS_INTO (FROM SpringBean TO Class, FROM SpringBean TO Interface, fieldName STRING, qualifier STRING, status STRING)",
         "CREATE REL TABLE IF NOT EXISTS CALLS     (FROM Method TO Method, callSite INT64)",
         "CREATE REL TABLE IF NOT EXISTS ROUTES_TO (FROM ApiEndpoint TO Method)",
         "CREATE REL TABLE IF NOT EXISTS DEFINED_IN (FROM Method TO Class)",

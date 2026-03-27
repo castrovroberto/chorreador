@@ -24,6 +24,10 @@ export async function resolveInjection(
     return rows[0];
   }
 
-  // Multiple candidates — return all so the agent can reason about ambiguity
+  // Multiple candidates — prefer @Primary bean if exactly one is marked
+  const primaryCandidates = rows.filter((r) => r.is_primary === true);
+  if (primaryCandidates.length === 1) {
+    return primaryCandidates[0];
+  }
   return { candidates: rows, warning: "Multiple beans implement this interface — check @Primary or @Qualifier" };
 }

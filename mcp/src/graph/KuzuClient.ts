@@ -6,8 +6,8 @@ import kuzu from "kuzu";
  * (the ingestion engine is the sole writer).
  */
 export class KuzuClient {
-  private db: kuzu.Database;
-  private conn: kuzu.Connection;
+  private db: InstanceType<typeof kuzu.Database>;
+  private conn: InstanceType<typeof kuzu.Connection>;
 
   constructor(dbPath: string) {
     this.db = new kuzu.Database(dbPath);

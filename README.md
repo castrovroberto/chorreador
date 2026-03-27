@@ -51,12 +51,12 @@ The MCP server exposes four tools:
 
 | Tool | Input | What it does |
 |------|-------|--------------|
-| `resolve_injection` | `{ "interface_name": "UserRepository" }` | Returns the concrete bean the Spring container will select, respecting `@Qualifier`, `@Primary`, and type matching |
-| `trace_api_flow` | `{ "method": "GET", "path": "/api/v1/users" }` | Follows `ROUTES_TO → CALLS*` edges to return the full call chain from controller to repository |
-| `analyze_impact` | `{ "class_name": "UserRepository" }` | Reverse-traverses injection and call edges to find all direct and transitive dependents and affected endpoints |
-| `find_beans` | `{ "stereotype": "@Service" }` (optional) | Lists all Spring-managed beans, optionally filtered by stereotype |
+| `resolve_injection` | `{ "interface_name": "UserRepository" }` | Returns the concrete bean the Spring container will select. If exactly one `@Primary` candidate exists it is returned directly; if multiple candidates remain, all are returned with a disambiguation warning. |
+| `trace_api_flow` | `{ "method": "GET", "path": "/api/v1/users" }` | Follows `ROUTES_TO → CALLS*` edges (up to 5 hops) and returns the full call chain from controller to repository as a `{ nodes, edges }` graph. |
+| `analyze_impact` | `{ "class_name": "UserRepository" }` | Reverse-traverses `INJECTS_INTO` edges (direct and up to 5 transitive hops) and surfaces all dependent beans plus the API endpoints defined on the target class. |
+| `find_beans` | `{ "stereotype": "@Service" }` (optional) | Lists all Spring-managed beans with their stereotype, qualifier, and primary flag, optionally filtered by stereotype. Each result includes the classes the bean is injected into. |
 
-All graph-traversal tools return a `{ nodes, edges }` envelope.
+Graph-traversal tools (`trace_api_flow`) return a `{ nodes, edges }` envelope; `analyze_impact` returns `{ direct_dependents, transitive_dependents, affected_endpoints }`.
 
 ## Connecting to Claude
 
@@ -81,7 +81,7 @@ Add Chorreador to your Claude MCP configuration:
 | Milestone | Status |
 |-----------|--------|
 | M1 — Proof of Concept: annotation parsing, graph schema, basic MCP tools | ✅ Complete |
-| M2 — MCP Alpha: full `resolve_injection` + `trace_api_flow` with Claude integration | In progress |
-| M3 — Incremental Indexing: cold-start checksum reconciliation + FS watcher patches | Planned |
-| M4 — Full Tool Suite: `analyze_impact`, `find_beans`, HTTP API | Planned |
+| M2 — MCP Alpha: all four MCP tools implemented; `{ nodes, edges }` envelope; `@Primary` resolution | ✅ Complete |
+| M3 — Incremental Indexing: checksum skip on re-index; orphan pruning on cold-start; FS watcher handles CREATE/MODIFY/DELETE | ✅ Complete |
+| M4 — Full Tool Suite: `analyze_impact`, `find_beans` | ✅ Complete |
 | M5 — Multi-module & Extensibility: pluggable annotation resolvers, Micronaut/Quarkus | Planned |

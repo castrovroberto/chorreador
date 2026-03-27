@@ -27,19 +27,29 @@ export async function traceApiFlow(
 
   // Follow CALLS edges up to 5 hops (configurable in M4)
   const callRows = await graph.query(`
-    MATCH path = (start:Method {signature: '${handlerSig}'})-[:CALLS*1..5]->(m:Method)
+    MATCH (start:Method {signature: '${handlerSig}'})-[:CALLS*1..5]->(m:Method)
     RETURN m.signature AS signature, m.name AS name, m.filePath AS filePath
+  `);
+
+  // Fetch the actual call edges between all reachable methods to preserve graph topology
+  const allSigs = [handlerSig, ...callRows.map((r) => r.signature as string)];
+  const sigList = allSigs.map((s) => `'${s}'`).join(", ");
+
+  const edgeRows = await graph.query(`
+    MATCH (caller:Method)-[e:CALLS]->(callee:Method)
+    WHERE caller.signature IN [${sigList}] AND callee.signature IN [${sigList}]
+    RETURN caller.signature AS from_sig, callee.signature AS to_sig, e.callSite AS call_site
   `);
 
   const nodes = [
     { id: "ep_0", type: "ApiEndpoint", path: entryRows[0].ep_path, httpMethod: entryRows[0].http_method },
     { id: handlerSig, type: "Method", signature: handlerSig, name: entryRows[0].method_name },
-    ...callRows.map((r) => ({ id: r.signature, type: "Method", signature: r.signature, name: r.name })),
+    ...callRows.map((r) => ({ id: r.signature as string, type: "Method", signature: r.signature, name: r.name })),
   ];
 
   const edges = [
     { from: "ep_0", to: handlerSig, type: "ROUTES_TO" },
-    ...callRows.map((r) => ({ from: handlerSig, to: r.signature, type: "CALLS" })),
+    ...edgeRows.map((e) => ({ from: e.from_sig, to: e.to_sig, type: "CALLS", callSite: e.call_site })),
   ];
 
   return { nodes, edges };
