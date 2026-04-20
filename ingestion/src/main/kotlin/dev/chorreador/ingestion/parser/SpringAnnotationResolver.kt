@@ -112,21 +112,103 @@ class SpringAnnotationResolver(private val graph: GraphClient) {
                     .firstOrNull { it.nameAsString == "Qualifier" }
                     ?.let { extractSingleStringValue(it) } ?: ""
 
-                // Try Class table first, then Interface — Spring most commonly injects via interfaces
-                graph.execute("""
-                    MATCH (b:SpringBean {fqn: '$fqn'}), (c:Class {simpleName: '${fieldTypeFqn.escape()}'})
-                    MERGE (b)-[r:INJECTS_INTO {fieldName: '$fieldName'}]->(c)
-                    ON CREATE SET r.qualifier='$injQualifier', r.status='RESOLVED'
-                    ON MATCH  SET r.qualifier='$injQualifier', r.status='RESOLVED'
-                """.trimIndent())
-                graph.execute("""
-                    MATCH (b:SpringBean {fqn: '$fqn'}), (c:Interface {simpleName: '${fieldTypeFqn.escape()}'})
-                    MERGE (b)-[r:INJECTS_INTO {fieldName: '$fieldName'}]->(c)
-                    ON CREATE SET r.qualifier='$injQualifier', r.status='RESOLVED'
-                    ON MATCH  SET r.qualifier='$injQualifier', r.status='RESOLVED'
-                """.trimIndent())
+                upsertInjectionEdge(fqn, fieldTypeFqn, fieldName, injQualifier)
             }
         }
+
+        // Constructor injection → INJECTS_INTO edges
+        handleConstructorInjection(decl, fqn)
+        // Lombok-generated constructor injection → INJECTS_INTO edges
+        handleLombokInjection(decl, fqn)
+    }
+
+    // ── Constructor injection ──────────────────────────────────────────────────
+
+    /**
+     * Resolves the injection constructor and writes INJECTS_INTO edges for each
+     * of its parameters.
+     *
+     * Selection rules (mirrors Spring's own logic):
+     *  1. If exactly one constructor exists → implicitly @Autowired (Spring 4.3+).
+     *  2. Otherwise → the constructor explicitly annotated with @Autowired.
+     *
+     * Each parameter produces two attempted MERGE statements (Class table then
+     * Interface table) so that injection via an interface type — the common case —
+     * is captured regardless of whether the parameter is declared as the concrete
+     * class or the interface.
+     */
+    private fun handleConstructorInjection(decl: ClassOrInterfaceDeclaration, fqn: String) {
+        val constructors = decl.constructors
+        val injectionConstructor = when {
+            constructors.size == 1 -> constructors[0]
+            else -> constructors.firstOrNull { c -> c.annotations.any { it.nameAsString == "Autowired" } }
+        } ?: return
+
+        injectionConstructor.parameters.forEach { param ->
+            val paramType = param.typeAsString
+            val paramName = param.nameAsString
+            val injQualifier = param.annotations
+                .firstOrNull { it.nameAsString == "Qualifier" }
+                ?.let { extractSingleStringValue(it) } ?: ""
+
+            upsertInjectionEdge(fqn, paramType, paramName, injQualifier)
+            log.debug("Constructor injection: {} → {} ({})", fqn, paramType, paramName)
+        }
+    }
+
+    // ── Lombok constructor injection ───────────────────────────────────────────
+
+    /**
+     * Emulates Lombok's constructor generation for @RequiredArgsConstructor and
+     * @AllArgsConstructor. Since Lombok operates as an annotation processor, no
+     * constructor exists in the JavaParser AST — we replicate the field selection
+     * rules here.
+     *
+     * - @RequiredArgsConstructor → all non-static final fields (Lombok's rule)
+     * - @AllArgsConstructor      → all non-static fields
+     *
+     * Skips if source constructors exist (explicit constructor takes precedence).
+     */
+    private fun handleLombokInjection(decl: ClassOrInterfaceDeclaration, fqn: String) {
+        // Only act when no explicit constructors are present in source
+        if (decl.constructors.isNotEmpty()) return
+
+        val annotations = decl.annotations.map { it.nameAsString }.toSet()
+        val fields = decl.fields.filter { !it.isStatic }
+
+        val injectionFields = when {
+            "RequiredArgsConstructor" in annotations -> fields.filter { it.isFinal }
+            "AllArgsConstructor" in annotations      -> fields
+            else                                      -> return
+        }
+
+        injectionFields.forEach { field ->
+            val fieldType = field.elementType.asString()
+            val fieldName = field.variables.firstOrNull()?.nameAsString ?: return@forEach
+            val injQualifier = field.annotations
+                .firstOrNull { it.nameAsString == "Qualifier" }
+                ?.let { extractSingleStringValue(it) } ?: ""
+
+            upsertInjectionEdge(fqn, fieldType, fieldName, injQualifier)
+            log.debug("Lombok injection: {} → {} ({})", fqn, fieldType, fieldName)
+        }
+    }
+
+    // ── Shared injection edge writer ───────────────────────────────────────────
+
+    private fun upsertInjectionEdge(beanFqn: String, targetType: String, fieldName: String, qualifier: String) {
+        graph.execute("""
+            MATCH (b:SpringBean {fqn: '$beanFqn'}), (c:Class {simpleName: '${targetType.escape()}'})
+            MERGE (b)-[r:INJECTS_INTO {fieldName: '$fieldName'}]->(c)
+            ON CREATE SET r.qualifier='$qualifier', r.status='RESOLVED'
+            ON MATCH  SET r.qualifier='$qualifier', r.status='RESOLVED'
+        """.trimIndent())
+        graph.execute("""
+            MATCH (b:SpringBean {fqn: '$beanFqn'}), (c:Interface {simpleName: '${targetType.escape()}'})
+            MERGE (b)-[r:INJECTS_INTO {fieldName: '$fieldName'}]->(c)
+            ON CREATE SET r.qualifier='$qualifier', r.status='RESOLVED'
+            ON MATCH  SET r.qualifier='$qualifier', r.status='RESOLVED'
+        """.trimIndent())
     }
 
     // ── ApiEndpoint nodes + ROUTES_TO edges ──────────────────────────────────

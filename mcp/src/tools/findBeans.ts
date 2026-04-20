@@ -22,7 +22,8 @@ export async function findBeans(
   const result = await Promise.all(
     beanRows.map(async (bean) => {
       const injectedBy = await graph.query(`
-        MATCH (b:SpringBean {fqn: '${bean.fqn}'})-[:INJECTS_INTO]->(c:Class)
+        MATCH (b:SpringBean {fqn: '${bean.fqn}'})-[:INJECTS_INTO]->(c)
+        WHERE c:Class OR c:Interface
         RETURN c.fqn AS injected_into
       `);
       return { ...bean, injected_by: injectedBy.map((r) => r.injected_into) };

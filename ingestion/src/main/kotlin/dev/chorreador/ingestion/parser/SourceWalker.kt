@@ -1,8 +1,10 @@
 package dev.chorreador.ingestion.parser
 
+import com.github.javaparser.ParserConfiguration
 import com.github.javaparser.StaticJavaParser
 import com.github.javaparser.symbolsolver.JavaSymbolSolver
 import com.github.javaparser.symbolsolver.resolution.typesolvers.CombinedTypeSolver
+import com.github.javaparser.symbolsolver.resolution.typesolvers.JavaParserTypeSolver
 import com.github.javaparser.symbolsolver.resolution.typesolvers.ReflectionTypeSolver
 import dev.chorreador.ingestion.graph.GraphClient
 import dev.chorreador.ingestion.graph.cleanupFile
@@ -10,6 +12,27 @@ import dev.chorreador.ingestion.graph.findOrphanedFilePaths
 import org.slf4j.LoggerFactory
 import java.io.File
 import java.security.MessageDigest
+
+/**
+ * Configures JavaParser's static symbol resolver for the given source root.
+ *
+ * CombinedTypeSolver resolution order:
+ *  1. JavaParserTypeSolver — resolves types declared within the project source tree,
+ *     enabling cross-class method call resolution and accurate CALLS edges.
+ *  2. ReflectionTypeSolver — fallback for JDK and classpath types.
+ *
+ * Called from both SourceWalker.walk() and FileSystemWatcher.watch() so that
+ * every parse — initial index or incremental re-index — uses the same resolver.
+ */
+internal fun configureStaticParser(sourceRoot: File) {
+    val typeSolver = CombinedTypeSolver(
+        JavaParserTypeSolver(sourceRoot),
+        ReflectionTypeSolver()
+    )
+    StaticJavaParser.getParserConfiguration()
+        .setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_21)
+        .setSymbolResolver(JavaSymbolSolver(typeSolver))
+}
 
 /**
  * Walks a project directory, parses every .java file with JavaParser,
@@ -25,13 +48,8 @@ class SourceWalker(private val graph: GraphClient) {
     private val log = LoggerFactory.getLogger(SourceWalker::class.java)
     private val resolver = SpringAnnotationResolver(graph)
 
-    init {
-        val typeSolver = CombinedTypeSolver(ReflectionTypeSolver())
-        StaticJavaParser.getParserConfiguration()
-            .setSymbolResolver(JavaSymbolSolver(typeSolver))
-    }
-
     fun walk(projectDir: File) {
+        configureStaticParser(projectDir)
         val sourceFiles = projectDir.walkTopDown()
             .filter { it.isFile && it.extension == "java" }
             .toList()

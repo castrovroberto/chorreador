@@ -4,6 +4,7 @@ import com.github.javaparser.StaticJavaParser
 import dev.chorreador.ingestion.graph.GraphClient
 import dev.chorreador.ingestion.graph.cleanupFile
 import dev.chorreador.ingestion.parser.SpringAnnotationResolver
+import dev.chorreador.ingestion.parser.configureStaticParser
 import org.slf4j.LoggerFactory
 import java.io.File
 import java.nio.file.*
@@ -23,6 +24,7 @@ class FileSystemWatcher(private val projectDir: File, private val graph: GraphCl
     private val resolver = SpringAnnotationResolver(graph)
 
     fun watch() {
+        configureStaticParser(projectDir)
         val watchService = FileSystems.getDefault().newWatchService()
         registerAll(projectDir.toPath(), watchService)
 

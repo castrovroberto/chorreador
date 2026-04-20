@@ -10,7 +10,7 @@ export async function analyzeImpact(
   graph: KuzuClient
 ) {
   const directRows = await graph.query(`
-    MATCH (b:SpringBean)-[:INJECTS_INTO]->(c:Class)
+    MATCH (b:SpringBean)-[:INJECTS_INTO]->(c)
     WHERE c.simpleName = '${args.class_name}' OR c.fqn = '${args.class_name}'
     RETURN b.fqn AS dependent
   `);
@@ -18,7 +18,7 @@ export async function analyzeImpact(
   const directDependents = directRows.map((r) => r.dependent as string);
 
   const transitiveRows = await graph.query(`
-    MATCH (b:SpringBean)-[:INJECTS_INTO*2..5]->(c:Class)
+    MATCH (b:SpringBean)-[:INJECTS_INTO*2..5]->(c)
     WHERE c.simpleName = '${args.class_name}' OR c.fqn = '${args.class_name}'
     RETURN DISTINCT b.fqn AS dependent
   `);
